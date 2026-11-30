@@ -166,12 +166,24 @@ test("ticket panel opens the private button-based support form without a dropdow
   const panel = createTicketPanelMessage();
   const container = panel.components[0].toJSON();
   const supportButton = container.components.find((component) => component.type === 1).components[0];
+  const panelText = container.components
+    .filter((component) => component.type === 10)
+    .map((component) => component.content)
+    .join("\n");
 
   assert.ok(panel.flags.includes("IsComponentsV2"));
   assert.equal(panel.embeds, undefined);
   assert.equal(supportButton.custom_id, "ticket:create");
   assert.equal(supportButton.label, "Support");
   assert.equal(container.components.some((component) => component.type === 3), false);
+  assert.match(panelText, /CSRP — Assistance/);
+  assert.match(panelText, /Welcome to the \*\*California State Roleplay Support Center!\*\*/);
+  assert.match(panelText, /\*\*<:pin:1554160947013222541> \| General Support Ticket\*\*/);
+  assert.match(panelText, /False or malicious reports may result in disciplinary action/);
+  assert.match(panelText, /50 or more members/);
+  assert.match(panelText, /Management Team & Ownership Team/);
+  assert.match(panelText, /Thank you for helping us keep \*\*California State Roleplay\*\* organized and professional/);
+  assert.equal(container.components.filter((component) => component.type === 14).length, 7);
 
   let formReply;
   const openerId = `ticket-opener-${randomUUID()}`;
@@ -186,6 +198,9 @@ test("ticket panel opens the private button-based support form without a dropdow
   const sections = form.components.filter((component) => component.type === 9);
   const fieldButtons = sections.map((section) => section.accessory);
   assert.equal(sections.length, 6);
+  assert.equal(sections.filter((section) =>
+    ["Support Category*", "Creation Reason*", "Acknowledgment*"].some((label) => section.components[0].content.includes(label)),
+  ).length, 3);
   assert.deepEqual(fieldButtons.map((button) => button.label), [
     "Select Category",
     "Add Reason",
