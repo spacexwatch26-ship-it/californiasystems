@@ -10,10 +10,10 @@ import {
   ModalBuilder,
   MessageFlags,
   PermissionFlagsBits,
+  SectionBuilder,
   SeparatorBuilder,
   SeparatorSpacingSize,
   SlashCommandBuilder,
-  StringSelectMenuBuilder,
   TextDisplayBuilder,
   TextInputBuilder,
   TextInputStyle,
@@ -22,9 +22,7 @@ import {
   type Client,
   type GuildMember,
   type ModalSubmitInteraction,
-  type InteractionReplyOptions,
   type SlashCommandOptionsOnlyBuilder,
-  type StringSelectMenuInteraction,
 } from "discord.js";
 import { config } from "./config.js";
 import { database, listGameEvents, saveGameEvent } from "./database.js";
@@ -73,37 +71,10 @@ const TICKET_ROLES = {
 } as const;
 
 const TICKET_CATEGORIES = {
-  "general-support": {
-    label: "General Support",
-    description: "Questions, assistance, concerns, and community issues",
-    emoji: { id: "1554160947013222541", name: "pin" },
-    questions: [{ id: "assistance", label: "What do you need assistance with?" }],
-  },
-  "report-ticket": {
-    label: "Report Ticket",
-    description: "Report a staff member for misconduct or policy violations",
-    emoji: { id: "1554160354408271912", name: "hammer" },
-    questions: [
-      { id: "reported_member", label: "Who are you reporting? Include their ID" },
-      { id: "report_reason", label: "Why are you reporting this staff member?" },
-    ],
-  },
-  "partnership-ticket": {
-    label: "Partnership Ticket",
-    description: "Submit a partnership request for your community",
-    emoji: { id: "1554160299202846791", name: "partner" },
-    questions: [
-      { id: "server_name", label: "What is your server's name?" },
-      { id: "server_invite", label: "What is your server invite?" },
-      { id: "member_count", label: "How many members does it have?" },
-    ],
-  },
-  "community-support": {
-    label: "Community Support",
-    description: "Shop, giveaway, role, or leadership-related inquiries",
-    emoji: { id: "1554160757757968405", name: "crown" },
-    questions: [{ id: "assistance", label: "What do you need assistance with?" }],
-  },
+  "general-support": { label: "General Support" },
+  "report-ticket": { label: "Report Ticket" },
+  "partnership-ticket": { label: "Partnership Ticket" },
+  "community-support": { label: "Community Support" },
 } as const;
 
 type TicketCategory = keyof typeof TICKET_CATEGORIES;
@@ -535,13 +506,10 @@ async function handleTicketCommand(interaction: ChatInputCommandInteraction, cli
     await reply(interaction, "Permission denied", "Only the ticket opener or ticket staff can close this ticket.");
     return true;
   }
-  database.prepare("UPDATE tickets SET status = 'closed', closed_at = datetime('now') WHERE channel_id = ?").run(channelId);
-  const channel = interaction.channel;
-  if (channel && "permissionOverwrites" in channel) {
-    await channel.permissionOverwrites.edit(ticket.opener_id, { SendMessages: false });
-  }
-  await auditAction(client, interaction, `Ticket <#${channelId}> closed by <@${interaction.user.id}>. Reason: ${reason}`);
-  await reply(interaction, "Ticket closed", `This ticket was closed. Reason: ${reason}`);
+  const requestId = randomUUID();
+  database.prepare("INSERT INTO ticket_close_requests (request_id, channel_id, requester_id, reason) VALUES (?, ?, ?, ?)")
+    .run(requestId, channelId, interaction.user.id, reason);
+  await interaction.editReply(ticketCloseConfirmation(requestId, reason));
   return true;
 }
 
@@ -1262,50 +1230,141 @@ async function executeCommandImplementation(interaction: ChatInputCommandInterac
 }
 
 export function createTicketPanelMessage() {
-  const categories = Object.entries(TICKET_CATEGORIES) as Array<[TicketCategory, (typeof TICKET_CATEGORIES)[TicketCategory]]>;
-  const sections = [
-    "**<:pin:1554160947013222541> | General Support Ticket**\n> *- Use this ticket for general questions, assistance, concerns, bug reports, or to report community rule violations.*",
-    "**<:hammer:1554160354408271912> | Report Ticket**\n> *- Report a staff member for misconduct or policy violations. All reports must include sufficient evidence (screenshots, videos, or other supporting documentation). False or malicious reports may result in disciplinary action.*",
-    "**<:partner:1554160299202846791> | Partnership Ticket**\n> *- Interested in partnering with **California State Roleplay**? Open this ticket to submit a partnership request. Your community must have **50 or more members**, maintain a professional environment, and meet our partnership requirements. View requirements in the **#dashboard** channel.*",
-    "**<:crown:1554160757757968405> | Community Support Ticket**\n> *- Contact the **Management Team & Ownership Team** regarding shop purchases, giveaway claims, role requests, administrative assistance, or other leadership-related inquiries.*",
-    [
-      "**<:pin:1554160947013222541> | Before Opening a Ticket**",
-      "• Open only **one ticket per issue**.",
-      "• Clearly explain your concern and provide as much information as possible.",
-      "• Attach any relevant evidence to help us resolve your issue.",
-      "• Remain respectful and professional throughout the support process.",
-    ].join("\n"),
-    "*Thank you for helping us keep **California State Roleplay** organized and professional. Our staff will assist you as soon as possible.*",
-  ];
-  const menu = new StringSelectMenuBuilder()
-    .setCustomId("ticket:category")
-    .setPlaceholder("Select a ticket category")
-    .addOptions(categories.map(([category, details]) => ({
-      label: details.label,
-      description: details.description,
-      value: category,
-      emoji: details.emoji,
-    })));
+  const supportButton = new ButtonBuilder()
+    .setCustomId("ticket:create")
+    .setLabel("Support")
+    .setStyle(ButtonStyle.Primary);
   const container = new ContainerBuilder()
-    .setAccentColor(0xe4b84b)
+    .setAccentColor(0x3478c8)
     .addTextDisplayComponents(new TextDisplayBuilder().setContent([
-      "## CSRP — Assistance",
+      "## 🎧 · Support Request",
       "",
-      "*Welcome to the **California State Roleplay Support Center!** If you require assistance, please select the ticket that best matches your needs. Opening the correct ticket helps our team assist you as quickly and efficiently as possible.*",
+      "Our support team is here to assist you. Click below to complete a private support request.",
     ].join("\n")));
-  for (const section of sections) {
-    container
-      .addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small))
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent(section));
-  }
   container
     .addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small))
-    .addActionRowComponents(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu));
+    .addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(supportButton));
   return {
     flags: ["IsComponentsV2"] as const,
     components: [container],
-    allowedMentions: { parse: [], roles: [...new Set(Object.values(TICKET_ROLES))] },
+    allowedMentions: { parse: [] },
   };
+}
+
+type TicketIntake = {
+  session_id: string;
+  user_id: string;
+  category: TicketCategory | null;
+  reason: string;
+  acknowledged: number;
+  evidence: string;
+  details: string;
+};
+
+function getTicketIntake(sessionId: string): TicketIntake | undefined {
+  return database.prepare("SELECT * FROM ticket_intakes WHERE session_id = ?").get(sessionId) as TicketIntake | undefined;
+}
+
+function intakeSection(
+  title: string,
+  description: string,
+  button: ButtonBuilder,
+): SectionBuilder {
+  return new SectionBuilder()
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${title}**\n${description}`))
+    .setButtonAccessory(button);
+}
+
+function ticketIntakeMessage(intake: TicketIntake, sessionId: string) {
+  const category = intake.category ? TICKET_CATEGORIES[intake.category].label : "Select a category";
+  const container = new ContainerBuilder()
+    .setAccentColor(0x3478c8)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent([
+      "## 🎧 · Support Request",
+      "",
+      "Our support team is here to assist you! Before contacting support, please complete the form below to ensure we have all the necessary information to properly address your request.",
+    ].join("\n")))
+    .addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small))
+    .addSectionComponents(intakeSection(
+      `Support Category${intake.category ? ` · ${category}` : ""}${intake.category ? "" : "*"}`,
+      intake.category ? "Your request category." : "Select the appropriate ticket category.",
+      new ButtonBuilder().setCustomId(`ticket:intake-category:${sessionId}`).setLabel(intake.category ? "Change Category" : "Select Category").setStyle(ButtonStyle.Secondary),
+    ))
+    .addSectionComponents(intakeSection(
+      `Creation Reason${intake.reason ? "" : "*"}`,
+      intake.reason ? intake.reason.slice(0, 100) : "Provide a thorough description of your question or issue.",
+      new ButtonBuilder().setCustomId(`ticket:intake:reason:${sessionId}`).setLabel(intake.reason ? "Edit Reason" : "Add Reason").setStyle(ButtonStyle.Secondary),
+    ))
+    .addSectionComponents(intakeSection(
+      `Acknowledgment${intake.acknowledged ? "" : "*"}`,
+      "Review and confirm the support acknowledgments before opening a ticket.",
+      new ButtonBuilder()
+        .setCustomId(`ticket:intake-ack:${sessionId}`)
+        .setLabel(intake.acknowledged ? "Acknowledged" : "Acknowledge")
+        .setStyle(intake.acknowledged ? ButtonStyle.Success : ButtonStyle.Secondary)
+        .setDisabled(Boolean(intake.acknowledged)),
+    ))
+    .addSectionComponents(intakeSection(
+      "Supporting Evidence",
+      intake.evidence ? "Evidence added." : "If applicable, attach up to 3 screenshots or other evidence related to your request.",
+      new ButtonBuilder().setCustomId(`ticket:intake:evidence:${sessionId}`).setLabel(intake.evidence ? "Edit Evidence" : "Add Evidence").setStyle(ButtonStyle.Secondary),
+    ))
+    .addSectionComponents(intakeSection(
+      "Additional Information",
+      intake.details ? intake.details.slice(0, 100) : "Is there anything else our support team should know?",
+      new ButtonBuilder().setCustomId(`ticket:intake:details:${sessionId}`).setLabel(intake.details ? "Edit Details" : "Add Details").setStyle(ButtonStyle.Secondary),
+    ))
+    .addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small))
+    .addSectionComponents(intakeSection(
+      "Ready to submit?",
+      "Open your private support ticket with the information above.",
+      new ButtonBuilder()
+        .setCustomId(`ticket:intake-open:${sessionId}`)
+        .setLabel("Open Ticket")
+        .setStyle(ButtonStyle.Primary)
+        .setDisabled(!intake.category || !intake.reason || !intake.acknowledged),
+    ));
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
+}
+
+function ticketCategoryMessage(sessionId: string) {
+  const buttons = (Object.entries(TICKET_CATEGORIES) as Array<[TicketCategory, (typeof TICKET_CATEGORIES)[TicketCategory]]>)
+    .map(([category, details]) => new ButtonBuilder()
+      .setCustomId(`ticket:intake-category:${sessionId}:${category}`)
+      .setLabel(details.label)
+      .setStyle(ButtonStyle.Secondary));
+  const container = new ContainerBuilder()
+    .setAccentColor(0x3478c8)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent("## Select a support category\nChoose the option that best matches your request."))
+    .addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(buttons))
+    .addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder().setCustomId(`ticket:intake-category:${sessionId}:back`).setLabel("Back").setStyle(ButtonStyle.Secondary),
+    ));
+  return {
+    flags: MessageFlags.IsComponentsV2,
+    components: [container],
+    allowedMentions: { parse: [] },
+  };
+}
+
+function updateTicketIntake(interaction: ButtonInteraction, intake: TicketIntake, sessionId: string) {
+  const message = ticketIntakeMessage(intake, sessionId);
+  return interaction.update({
+    components: message.components,
+    allowedMentions: message.allowedMentions,
+  });
+}
+
+function updateTicketCategories(interaction: ButtonInteraction, sessionId: string) {
+  const message = ticketCategoryMessage(sessionId);
+  return interaction.update({
+    components: message.components,
+    allowedMentions: message.allowedMentions,
+  });
 }
 
 async function postTicketPanel(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -1316,80 +1375,98 @@ async function postTicketPanel(interaction: ChatInputCommandInteraction): Promis
   await channel.send(createTicketPanelMessage());
 }
 
-export function createTicketIntakeModal(category: TicketCategory): ModalBuilder {
-  const details = TICKET_CATEGORIES[category];
+function ticketFieldModal(field: "reason" | "evidence" | "details", sessionId: string): ModalBuilder {
+  const labels = {
+    reason: { title: "Creation Reason", label: "Describe your question or issue", maxLength: 1000 },
+    evidence: { title: "Supporting Evidence", label: "Evidence link (optional)", maxLength: 1000 },
+    details: { title: "Additional Information", label: "Anything else we should know?", maxLength: 1000 },
+  };
+  const details = labels[field];
   const modal = new ModalBuilder()
-    .setCustomId(`ticket:submit:${category}`)
-    .setTitle(`${details.label} Intake`)
-    .addComponents(...details.questions.map((question) =>
-      new ActionRowBuilder<TextInputBuilder>().addComponents(
-        new TextInputBuilder()
-          .setCustomId(question.id)
-          .setLabel(question.label)
-          .setStyle(TextInputStyle.Paragraph)
-          .setRequired(true)
-          .setMaxLength(1000),
-      ),
-    ));
-  if (category === "report-ticket") {
+    .setCustomId(`ticket:intake-submit:${field}:${sessionId}`)
+    .setTitle(details.title);
+  if (field === "evidence") {
     modal.addComponents(
       new LabelBuilder()
-        .setLabel("Evidence file (optional)")
-        .setDescription("Attach up to three files. If you have a link, use the field below instead.")
+        .setLabel("Evidence files (optional)")
+        .setDescription("Attach up to 3 screenshots or supporting files.")
         .setFileUploadComponent(
           new FileUploadBuilder()
-            .setCustomId("evidence")
+            .setCustomId("evidence_files")
             .setRequired(false)
             .setMinValues(0)
             .setMaxValues(3),
         ),
-      new ActionRowBuilder<TextInputBuilder>().addComponents(
-        new TextInputBuilder()
-          .setCustomId("evidence_link")
-          .setLabel("Evidence link (optional)")
-          .setStyle(TextInputStyle.Short)
+      new LabelBuilder()
+        .setLabel(details.label)
+        .setTextInputComponent(new TextInputBuilder()
+          .setCustomId("value")
+          .setStyle(TextInputStyle.Paragraph)
           .setRequired(false)
-          .setMaxLength(1000),
-      ),
+          .setMaxLength(details.maxLength)),
     );
+  } else {
+    modal.addComponents(new LabelBuilder()
+      .setLabel(details.label)
+      .setTextInputComponent(new TextInputBuilder()
+        .setCustomId("value")
+        .setStyle(TextInputStyle.Paragraph)
+        .setRequired(field === "reason")
+        .setMaxLength(details.maxLength)));
   }
   return modal;
 }
 
-export async function executeTicketSelectMenu(interaction: StringSelectMenuInteraction): Promise<boolean> {
-  if (interaction.customId !== "ticket:category") return false;
-  const category = interaction.values[0];
-  if (!category || !Object.hasOwn(TICKET_CATEGORIES, category)) {
-    await interaction.reply({ ...v2Message("Category unavailable", "Choose one of the ticket categories shown in the menu."), flags: v2Flags(true) });
-    return true;
-  }
-  await interaction.showModal(createTicketIntakeModal(category as TicketCategory));
-  return true;
-}
-
-function ticketControls(): ActionRowBuilder<ButtonBuilder> {
+function ticketControls(claimed = false): ActionRowBuilder<ButtonBuilder> {
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId("ticket:claim").setLabel("Claim ticket").setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId(claimed ? "ticket:unclaim" : "ticket:claim")
+      .setLabel(claimed ? "Unclaim" : "Claim")
+      .setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId("ticket:close").setLabel("Close ticket").setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId("ticket:escalate").setLabel("Escalate").setStyle(ButtonStyle.Danger),
   );
 }
 
-function ticketCloseConfirmation(): InteractionReplyOptions {
-  const text = new TextDisplayBuilder()
-    .setContent("## Confirm Ticket Closure\nAre you sure you want to permanently delete this ticket channel?\n\n-# California State Roleplay");
+function ticketCloseReasonModal(): ModalBuilder {
+  return new ModalBuilder()
+    .setCustomId("ticket:close-reason")
+    .setTitle("Close Support Ticket")
+    .addComponents(new LabelBuilder()
+      .setLabel("Closure reason")
+      .setDescription("Tell us why this ticket should be closed.")
+      .setTextInputComponent(new TextInputBuilder()
+        .setCustomId("reason")
+        .setStyle(TextInputStyle.Paragraph)
+        .setRequired(true)
+        .setMaxLength(500)));
+}
+
+function ticketCloseConfirmation(requestId: string, reason: string) {
+  const embed = new EmbedBuilder()
+    .setColor(0xe4b84b)
+    .setTitle("🎧 · Ticket Closing")
+    .setDescription([
+      "Choose whether to keep this ticket open or close it.",
+      "",
+      `**Reason:** ${reason}`,
+    ].join("\n").slice(0, 4000));
   const buttons = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId("ticket:close-confirm").setLabel("Yes, delete ticket").setStyle(ButtonStyle.Danger),
-    new ButtonBuilder().setCustomId("ticket:close-cancel").setLabel("Cancel").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`ticket:close-keep:${requestId}`).setLabel("Keep Open").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(`ticket:close-confirm:${requestId}`).setLabel("Close Ticket").setStyle(ButtonStyle.Danger),
   );
-  const container = new ContainerBuilder()
-    .setAccentColor(0xd93f3f)
-    .addTextDisplayComponents(text)
-    .addActionRowComponents(buttons);
   return {
-    flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral],
-    components: [container],
+    embeds: [embed],
+    components: [buttons],
     allowedMentions: { parse: [] },
   };
+}
+
+function ticketClosingEmbed(reason: string): EmbedBuilder {
+  return new EmbedBuilder()
+    .setColor(0xe4b84b)
+    .setTitle("🎧 · Ticket Closing")
+    .setDescription(`This ticket will be closed in 1 second.\n\n**Reason:** ${reason.slice(0, 500)}`);
 }
 
 function ticketStaffRoleIds(): Set<string> {
@@ -1398,7 +1475,7 @@ function ticketStaffRoleIds(): Set<string> {
   return roles;
 }
 
-async function isTicketStaffButton(interaction: ButtonInteraction): Promise<boolean> {
+async function isTicketStaffButton(interaction: ButtonInteraction | ModalSubmitInteraction): Promise<boolean> {
   if (interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) return true;
   if (!interaction.guild) return false;
   const member = await interaction.guild.members.fetch(interaction.user.id);
@@ -1418,38 +1495,36 @@ async function editTicketButtonReply(interaction: ButtonInteraction, title: stri
   });
 }
 
-async function editTicketModalReply(interaction: ModalSubmitInteraction, title: string, body: string): Promise<void> {
-  const message = v2Message(title, body);
-  if (!message.components || !message.allowedMentions) {
-    throw new Error("Could not build a Components V2 ticket response.");
+async function createTicketFromIntake(interaction: ButtonInteraction, sessionId: string): Promise<void> {
+  const intake = getTicketIntake(sessionId);
+  if (!intake || intake.user_id !== interaction.user.id) {
+    await interaction.reply({ ...v2Message("Form unavailable", "This support form has expired or belongs to another member."), flags: v2Flags(true) });
+    return;
   }
-  await interaction.editReply({
-    flags: MessageFlags.IsComponentsV2,
-    components: message.components,
-    allowedMentions: message.allowedMentions,
-  });
-}
-
-async function createTicketFromModal(interaction: ModalSubmitInteraction, category: TicketCategory): Promise<void> {
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  if (!intake.category || !intake.reason.trim() || !intake.acknowledged) {
+    await interaction.reply({ ...v2Message("Form incomplete", "Select a category, add a creation reason, and acknowledge the support terms first."), flags: v2Flags(true) });
+    return;
+  }
+  await interaction.deferUpdate();
   let ticketChannelId: string | undefined;
   try {
   const guild = interaction.guild;
   if (!guild || guild.id !== config.guildId) {
-    await editTicketModalReply(interaction, "Ticket unavailable", "Tickets can only be opened in the configured server.");
+    await editTicketButtonReply(interaction, "Ticket unavailable", "Tickets can only be opened in the configured server.");
     return;
   }
 
   if (guild.members.me && !guild.members.me.permissions.has(PermissionFlagsBits.ManageChannels)) {
-    await editTicketModalReply(interaction, "Ticket unavailable", "The bot needs the Manage Channels permission to create tickets.");
+    await editTicketButtonReply(interaction, "Ticket unavailable", "The bot needs the Manage Channels permission to create tickets.");
     return;
   }
 
+  const category = intake.category;
   const parentId = TICKET_PARENT_CATEGORIES[category];
   if (typeof guild.channels.fetch === "function") {
     const parent = await guild.channels.fetch(parentId);
     if (!parent || parent.type !== ChannelType.GuildCategory) {
-      await editTicketModalReply(interaction, "Ticket unavailable", "The configured ticket category could not be found. Ask an administrator to verify the category ID.");
+      await editTicketButtonReply(interaction, "Ticket unavailable", "The configured ticket category could not be found. Ask an administrator to verify the category ID.");
       return;
     }
   }
@@ -1460,29 +1535,21 @@ async function createTicketFromModal(interaction: ModalSubmitInteraction, catego
   if (existing) {
     const channel = await guild.channels.fetch(existing.channel_id);
     if (channel) {
-      await editTicketModalReply(interaction, "Ticket already open", `Your current ticket is ${channel}.`);
+      await editTicketButtonReply(interaction, "Ticket already open", `Your current ticket is ${channel}.`);
       return;
     }
     database.prepare("UPDATE tickets SET status = 'closed', closed_at = datetime('now') WHERE channel_id = ?").run(existing.channel_id);
   }
 
   const details = TICKET_CATEGORIES[category];
-  const answers = details.questions.map((question) => ({
-    label: question.label,
-    value: interaction.fields.getTextInputValue(question.id).trim(),
-  }));
-  let evidence: { size: number; values: () => IterableIterator<{ name: string; url: string }> } | null = null;
-  if (category === "report-ticket") {
+  let evidence: { link: string; files: Array<{ name: string; url: string }> } = { link: "", files: [] };
+  if (intake.evidence) {
     try {
-      evidence = interaction.fields.getUploadedFiles("evidence", false);
+      evidence = JSON.parse(intake.evidence) as typeof evidence;
     } catch (error) {
-      console.error("Could not read optional report evidence attachments:", error);
-      evidence = null;
+      throw new Error("The saved evidence details are invalid.", { cause: error });
     }
   }
-  const evidenceLink = category === "report-ticket"
-    ? interaction.fields.getTextInputValue("evidence_link").trim()
-    : "";
   const nextNumber = database.prepare(`
     SELECT COALESCE(MAX(ticket_number), 0) + 1 AS next_number
     FROM tickets
@@ -1504,28 +1571,44 @@ async function createTicketFromModal(interaction: ModalSubmitInteraction, catego
     permissionOverwrites,
   });
   ticketChannelId = ticketChannel.id;
-  database.prepare("INSERT INTO tickets (channel_id, opener_id, ticket_number) VALUES (?, ?, ?)")
-    .run(ticketChannel.id, interaction.user.id, ticketNumber);
+  database.prepare("INSERT INTO tickets (channel_id, opener_id, category, ticket_number) VALUES (?, ?, ?, ?)")
+    .run(ticketChannel.id, interaction.user.id, category, ticketNumber);
 
   const intakeEmbed = new EmbedBuilder()
     .setColor(0xe4b84b)
-    .setTitle(`${details.label} | Ticket Intake`)
-    .setDescription(`Welcome <@${interaction.user.id}>. Your private support request is open.\n<@&${TICKET_ROLES[category]}>`)
+    .setTitle("🎧 · Support Request")
+    .setDescription(`👋 Hello <@${interaction.user.id}>! Thank you for reaching out to our Support Team. Your ticket is now open and awaiting review. A member of our team will be with you as soon as possible. In the meantime, please remain patient and respectful while we work to address your inquiry.`)
     .addFields(
-      { name: "Ticket category", value: details.label, inline: true },
-      { name: "Submitted by", value: `<@${interaction.user.id}>`, inline: true },
-      ...answers.map((answer) => ({ name: answer.label, value: answer.value || "Not provided", inline: false })),
+      {
+        name: "📢 Ticket Instructions",
+        value: [
+          "• Elaborate as much as possible on your inquiry and creation reason.",
+          "• Do not ping any of our support members while you wait.",
+          "• If applicable, share photos, videos, or other evidence supporting your reason.",
+        ].join("\n"),
+      },
+      {
+        name: "🔨 Ticket Information",
+        value: [
+          `**Support Category:** ${details.label}`,
+          `**Discord Profile:** <@${interaction.user.id}>`,
+          `**Creation Reason:** ${intake.reason}`,
+        ].join("\n").slice(0, 1024),
+      },
     )
-    .setFooter({ text: "A staff member can claim this ticket using the controls below." })
+    .setFooter({ text: "A support team member will review your request shortly." })
     .setTimestamp();
-  if (evidence?.size) {
+  if (intake.details) {
+    intakeEmbed.addFields({ name: "Additional Information", value: intake.details.slice(0, 1024) });
+  }
+  if (evidence.files.length) {
     intakeEmbed.addFields({
       name: "Attached evidence",
-      value: [...evidence.values()].map((attachment) => `[${attachment.name}](<${attachment.url}>)`).join("\n").slice(0, 1024),
+      value: evidence.files.map((attachment) => `[${attachment.name}](<${attachment.url}>)`).join("\n").slice(0, 1024),
     });
   }
-  if (evidenceLink) {
-    intakeEmbed.addFields({ name: "Evidence link", value: evidenceLink });
+  if (evidence.link) {
+    intakeEmbed.addFields({ name: "Evidence link", value: evidence.link.slice(0, 1024) });
   }
   try {
     await ticketChannel.send({
@@ -1539,6 +1622,7 @@ async function createTicketFromModal(interaction: ModalSubmitInteraction, catego
     await ticketChannel.delete("Ticket setup failed before the intake card was posted.");
     throw error;
   }
+  database.prepare("DELETE FROM ticket_intakes WHERE session_id = ?").run(sessionId);
   try {
     await audit(interaction.client, "ticket opened", `Ticket <#${ticketChannel.id}> opened by <@${interaction.user.id}> for ${details.label}.`, {
       guildId: guild.id,
@@ -1548,7 +1632,7 @@ async function createTicketFromModal(interaction: ModalSubmitInteraction, catego
   } catch (error) {
     console.error("Ticket opened, but its ticket log could not be delivered:", error);
   }
-  await editTicketModalReply(interaction, "Ticket created", `Your private ${details.label.toLowerCase()} ticket is ${ticketChannel}.`);
+  await editTicketButtonReply(interaction, "Ticket created", `Your private ${details.label.toLowerCase()} ticket is ${ticketChannel}.`);
   } catch (error) {
     if (ticketChannelId) {
       database.prepare("DELETE FROM tickets WHERE channel_id = ?").run(ticketChannelId);
@@ -1559,7 +1643,7 @@ async function createTicketFromModal(interaction: ModalSubmitInteraction, catego
     }
     const message = error instanceof Error ? error.message : "An unknown Discord API error occurred.";
     console.error("Could not create support ticket:", error);
-    await editTicketModalReply(
+    await editTicketButtonReply(
       interaction,
       "Ticket submission failed",
       `Discord rejected the ticket setup: ${message.slice(0, 1000)}`,
@@ -1568,27 +1652,184 @@ async function createTicketFromModal(interaction: ModalSubmitInteraction, catego
 }
 
 export async function executeTicketModal(interaction: ModalSubmitInteraction): Promise<boolean> {
-  const match = /^ticket:submit:(general-support|report-ticket|partnership-ticket|community-support)$/.exec(interaction.customId);
+  if (interaction.customId === "ticket:close-reason") {
+    const ticket = database.prepare("SELECT opener_id, status FROM tickets WHERE channel_id = ?").get(interaction.channelId) as
+      | { opener_id: string; status: string }
+      | undefined;
+    if (!ticket || ticket.status !== "open" || !interaction.guild) {
+      await interaction.reply({ ...v2Message("Ticket unavailable", "This control only works in an open support ticket."), flags: v2Flags(true) });
+      return true;
+    }
+    if (!(await isTicketStaffButton(interaction)) && ticket.opener_id !== interaction.user.id) {
+      await interaction.reply({ ...v2Message("Permission denied", "Only the ticket opener or ticket staff can close this ticket."), flags: v2Flags(true) });
+      return true;
+    }
+    const reason = interaction.fields.getTextInputValue("reason").trim();
+    if (!reason) {
+      await interaction.reply({ ...v2Message("Reason required", "Enter a reason before submitting the ticket closure."), flags: v2Flags(true) });
+      return true;
+    }
+    database.prepare("DELETE FROM ticket_close_requests WHERE created_at < datetime('now', '-1 day')").run();
+    const requestId = randomUUID();
+    database.prepare("INSERT INTO ticket_close_requests (request_id, channel_id, requester_id, reason) VALUES (?, ?, ?, ?)")
+      .run(requestId, interaction.channelId, interaction.user.id, reason);
+    await interaction.reply({
+      ...ticketCloseConfirmation(requestId, reason),
+      flags: MessageFlags.Ephemeral,
+    });
+    return true;
+  }
+  const match = /^ticket:intake-submit:(reason|evidence|details):([0-9a-f-]{36})$/.exec(interaction.customId);
   if (!match) return false;
-  await createTicketFromModal(interaction, match[1] as TicketCategory);
+  const [, field, sessionId] = match;
+  if (!field || !sessionId) return true;
+  const intake = getTicketIntake(sessionId);
+  if (!intake || intake.user_id !== interaction.user.id) {
+    await interaction.reply({ ...v2Message("Form unavailable", "This support form has expired or belongs to another member."), flags: v2Flags(true) });
+    return true;
+  }
+  if (!interaction.message) {
+    throw new Error("The support form message could not be resolved after modal submission.");
+  }
+  if (field === "reason") {
+    database.prepare("UPDATE ticket_intakes SET reason = ? WHERE session_id = ?")
+      .run(interaction.fields.getTextInputValue("value").trim(), sessionId);
+  } else if (field === "details") {
+    database.prepare("UPDATE ticket_intakes SET details = ? WHERE session_id = ?")
+      .run(interaction.fields.getTextInputValue("value").trim(), sessionId);
+  } else {
+    const files: Array<{ name: string; url: string }> = [];
+    try {
+      const uploaded = interaction.fields.getUploadedFiles("evidence_files", false);
+      if (uploaded) files.push(...uploaded.values());
+    } catch (error) {
+      console.error("Could not read optional ticket evidence attachments:", error);
+    }
+    const evidence = {
+      link: interaction.fields.getTextInputValue("value").trim(),
+      files: files.slice(0, 3),
+    };
+    database.prepare("UPDATE ticket_intakes SET evidence = ? WHERE session_id = ?")
+      .run(evidence.link || evidence.files.length ? JSON.stringify(evidence) : "", sessionId);
+  }
+  await interaction.deferUpdate();
+  const updatedIntake = getTicketIntake(sessionId);
+  if (!updatedIntake) throw new Error("The support form expired while updating its response.");
+  const message = ticketIntakeMessage(updatedIntake, sessionId);
+  await interaction.message.edit({
+    components: message.components,
+    allowedMentions: message.allowedMentions,
+  });
   return true;
 }
 
 export async function executeTicketButton(interaction: ButtonInteraction): Promise<boolean> {
   if (interaction.customId === "ticket:create") {
-    await interaction.reply({ ...v2Message("Choose a category", "Use the dropdown in the support panel to select the right ticket type."), flags: v2Flags(true) });
+    database.prepare("DELETE FROM ticket_intakes WHERE created_at < datetime('now', '-1 day')").run();
+    const sessionId = randomUUID();
+    database.prepare("INSERT INTO ticket_intakes (session_id, user_id) VALUES (?, ?)")
+      .run(sessionId, interaction.user.id);
+    const intake = getTicketIntake(sessionId);
+    if (!intake) throw new Error("The new support form could not be loaded.");
+    await interaction.reply({
+      ...ticketIntakeMessage(intake, sessionId),
+      flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+    });
     return true;
   }
-  if (interaction.customId === "ticket:close-cancel") {
-    await interaction.reply({ ...v2Message("Ticket Closure Cancelled", "The ticket channel was not deleted."), flags: v2Flags(true) });
+  const categorySelection = /^ticket:intake-category:([0-9a-f-]{36})(?::([a-z-]+))?$/.exec(interaction.customId);
+  if (categorySelection) {
+    const [, sessionId, category] = categorySelection;
+    if (!sessionId) return true;
+    const intake = getTicketIntake(sessionId);
+    if (!intake || intake.user_id !== interaction.user.id) {
+      await interaction.reply({ ...v2Message("Form unavailable", "This support form has expired or belongs to another member."), flags: v2Flags(true) });
+      return true;
+    }
+    if (!category) {
+      await updateTicketCategories(interaction, sessionId);
+      return true;
+    }
+    if (category === "back") {
+      await updateTicketIntake(interaction, intake, sessionId);
+      return true;
+    }
+    if (!category || !Object.hasOwn(TICKET_CATEGORIES, category)) {
+      await interaction.reply({ ...v2Message("Category unavailable", "Select one of the support categories shown."), flags: v2Flags(true) });
+      return true;
+    }
+    database.prepare("UPDATE ticket_intakes SET category = ? WHERE session_id = ?").run(category, sessionId);
+    const updatedIntake = getTicketIntake(sessionId);
+    if (!updatedIntake) throw new Error("The support form expired while selecting a category.");
+    await updateTicketIntake(interaction, updatedIntake, sessionId);
     return true;
   }
-  if (interaction.customId === "ticket:close-confirm") {
+  const intakeAction = /^ticket:intake:(reason|evidence|details):([0-9a-f-]{36})$/.exec(interaction.customId);
+  if (intakeAction) {
+    const [, field, sessionId] = intakeAction;
+    if (!field || !sessionId) return true;
+    const intake = getTicketIntake(sessionId);
+    if (!intake || intake.user_id !== interaction.user.id) {
+      await interaction.reply({ ...v2Message("Form unavailable", "This support form has expired or belongs to another member."), flags: v2Flags(true) });
+      return true;
+    }
+    await interaction.showModal(ticketFieldModal(field as "reason" | "evidence" | "details", sessionId));
+    return true;
+  }
+  const acknowledge = /^ticket:intake-ack:([0-9a-f-]{36})$/.exec(interaction.customId);
+  if (acknowledge) {
+    const sessionId = acknowledge[1];
+    if (!sessionId) return true;
+    const intake = getTicketIntake(sessionId);
+    if (!intake || intake.user_id !== interaction.user.id) {
+      await interaction.reply({ ...v2Message("Form unavailable", "This support form has expired or belongs to another member."), flags: v2Flags(true) });
+      return true;
+    }
+    database.prepare("UPDATE ticket_intakes SET acknowledged = 1 WHERE session_id = ?").run(sessionId);
+    const updatedIntake = getTicketIntake(sessionId);
+    if (!updatedIntake) throw new Error("The support form expired while saving its acknowledgment.");
+    await updateTicketIntake(interaction, updatedIntake, sessionId);
+    return true;
+  }
+  const openIntake = /^ticket:intake-open:([0-9a-f-]{36})$/.exec(interaction.customId);
+  if (openIntake) {
+    const sessionId = openIntake[1];
+    if (!sessionId) return true;
+    await createTicketFromIntake(interaction, sessionId);
+    return true;
+  }
+  const keepOpen = /^ticket:close-keep:([0-9a-f-]{36})$/.exec(interaction.customId);
+  if (keepOpen) {
+    const requestId = keepOpen[1];
+    if (!requestId) return true;
+    const request = database.prepare("SELECT channel_id, requester_id FROM ticket_close_requests WHERE request_id = ?").get(requestId) as
+      | { channel_id: string; requester_id: string }
+      | undefined;
+    const ticket = database.prepare("SELECT status FROM tickets WHERE channel_id = ?").get(interaction.channelId) as
+      | { status: string }
+      | undefined;
+    if (!request || request.requester_id !== interaction.user.id || request.channel_id !== interaction.channelId
+      || !ticket || ticket.status !== "open") {
+      await interaction.reply({ ...v2Message("Confirmation unavailable", "This ticket closure request has expired or belongs to another member."), flags: v2Flags(true) });
+      return true;
+    }
+    database.prepare("DELETE FROM ticket_close_requests WHERE request_id = ?").run(requestId);
+    await interaction.reply({ ...v2Message("Ticket remains open", "The ticket has not been closed. You can continue the conversation here."), flags: v2Flags(true) });
+    return true;
+  }
+  const closeConfirmation = /^ticket:close-confirm:([0-9a-f-]{36})$/.exec(interaction.customId);
+  if (closeConfirmation) {
+    const requestId = closeConfirmation[1];
+    if (!requestId) return true;
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const request = database.prepare("SELECT channel_id, requester_id, reason FROM ticket_close_requests WHERE request_id = ?").get(requestId) as
+      | { channel_id: string; requester_id: string; reason: string }
+      | undefined;
     const ticket = database.prepare("SELECT opener_id, status FROM tickets WHERE channel_id = ?").get(interaction.channelId) as
       | { opener_id: string; status: string }
       | undefined;
-    if (!ticket || ticket.status !== "open" || !interaction.guild) {
+    if (!request || request.requester_id !== interaction.user.id || request.channel_id !== interaction.channelId
+      || !ticket || ticket.status !== "open" || !interaction.guild) {
       await editTicketButtonReply(interaction, "Ticket unavailable", "This control only works in an open support ticket.");
       return true;
     }
@@ -1596,27 +1837,42 @@ export async function executeTicketButton(interaction: ButtonInteraction): Promi
       await editTicketButtonReply(interaction, "Permission denied", "Only the ticket opener or ticket staff can close this ticket.");
       return true;
     }
-    if (!interaction.channel || !("delete" in interaction.channel)) {
+    if (!interaction.channel || !("delete" in interaction.channel) || !("send" in interaction.channel)) {
       await editTicketButtonReply(interaction, "Ticket unavailable", "The ticket channel could not be resolved for deletion.");
       return true;
     }
+    const closing = database.prepare("UPDATE tickets SET status = 'closing', close_reason = ? WHERE channel_id = ? AND status = 'open'")
+      .run(request.reason, interaction.channelId);
+    if (Number(closing.changes) === 0) {
+      await editTicketButtonReply(interaction, "Ticket unavailable", "This ticket is already being closed or is no longer open.");
+      return true;
+    }
     try {
-      await interaction.channel.delete(`Ticket closed by ${interaction.user.tag}`);
+      await interaction.channel.send({
+        embeds: [ticketClosingEmbed(request.reason)],
+        allowedMentions: { parse: [] },
+      });
+      await new Promise<void>((resolveDelay) => setTimeout(resolveDelay, 1000));
+      await interaction.channel.delete(`Ticket closed by ${interaction.user.tag}: ${request.reason}`);
     } catch (error) {
+      database.prepare("UPDATE tickets SET status = 'open', close_reason = NULL WHERE channel_id = ? AND status = 'closing'")
+        .run(interaction.channelId);
       const message = error instanceof Error ? error.message : "The channel could not be deleted.";
       await editTicketButtonReply(interaction, "Ticket deletion failed", message.slice(0, 1000));
       return true;
     }
-    database.prepare("UPDATE tickets SET status = 'closed', closed_at = datetime('now') WHERE channel_id = ?").run(interaction.channelId);
-    await audit(interaction.client, "ticket closed", `Ticket ${interaction.channelId} was deleted after confirmation by <@${interaction.user.id}>.`, {
+    database.prepare("UPDATE tickets SET status = 'closed', closed_at = datetime('now') WHERE channel_id = ? AND status = 'closing'")
+      .run(interaction.channelId);
+    database.prepare("DELETE FROM ticket_close_requests WHERE request_id = ?").run(requestId);
+    await audit(interaction.client, "ticket closed", `Ticket ${interaction.channelId} was closed by <@${interaction.user.id}>. Reason: ${request.reason}`, {
       guildId: interaction.guild.id,
       actorId: interaction.user.id,
       subjectId: interaction.channelId,
     });
-    await editTicketButtonReply(interaction, "Ticket closed", "The ticket channel was permanently deleted.");
+    await editTicketButtonReply(interaction, "Ticket closed", `The ticket was closed. Reason: ${request.reason}`);
     return true;
   }
-  if (interaction.customId !== "ticket:claim" && interaction.customId !== "ticket:close") return false;
+  if (!["ticket:claim", "ticket:unclaim", "ticket:escalate", "ticket:close"].includes(interaction.customId)) return false;
   if (interaction.customId === "ticket:close") {
     const ticket = database.prepare("SELECT opener_id, status FROM tickets WHERE channel_id = ?").get(interaction.channelId) as
       | { opener_id: string; status: string }
@@ -1629,12 +1885,12 @@ export async function executeTicketButton(interaction: ButtonInteraction): Promi
       await interaction.reply({ ...v2Message("Permission denied", "Only the ticket opener or ticket staff can close this ticket."), flags: v2Flags(true) });
       return true;
     }
-    await interaction.reply(ticketCloseConfirmation());
+    await interaction.showModal(ticketCloseReasonModal());
     return true;
   }
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  const ticket = database.prepare("SELECT opener_id, claimed_by, status FROM tickets WHERE channel_id = ?").get(interaction.channelId) as
-    | { opener_id: string; claimed_by: string | null; status: string }
+  const ticket = database.prepare("SELECT opener_id, claimed_by, category, escalated, status FROM tickets WHERE channel_id = ?").get(interaction.channelId) as
+    | { opener_id: string; claimed_by: string | null; category: TicketCategory | null; escalated: number; status: string }
     | undefined;
   if (!ticket || ticket.status !== "open" || !interaction.guild) {
     await editTicketButtonReply(interaction, "Ticket unavailable", "This control only works in an open support ticket.");
@@ -1662,12 +1918,79 @@ export async function executeTicketButton(interaction: ButtonInteraction): Promi
       throw new Error("The claimed ticket channel cannot send messages.");
     }
     await interaction.channel.send(`*Greeting, I am **${staffMember.displayName}** and I will be assisting you today.*`);
+    if (interaction.message) {
+      await interaction.message.edit({ components: [ticketControls(true)] });
+    }
     await audit(interaction.client, "ticket claimed", `Ticket <#${interaction.channelId}> claimed by <@${interaction.user.id}>.`, {
       guildId: interaction.guild.id,
       actorId: interaction.user.id,
       subjectId: interaction.channelId,
     });
     await editTicketButtonReply(interaction, "Ticket claimed", `You are now assisting the member in <#${interaction.channelId}>.`);
+    return true;
+  }
+
+  if (interaction.customId === "ticket:unclaim") {
+    if (!(await isTicketStaffButton(interaction))) {
+      await editTicketButtonReply(interaction, "Permission denied", "Only ticket staff can unclaim this ticket.");
+      return true;
+    }
+    if (!ticket.claimed_by) {
+      await editTicketButtonReply(interaction, "Ticket not claimed", "This ticket is not currently claimed.");
+      return true;
+    }
+    if (ticket.claimed_by !== interaction.user.id && !interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+      await editTicketButtonReply(interaction, "Permission denied", "Only the assigned staff member or an administrator can unclaim this ticket.");
+      return true;
+    }
+    database.prepare("UPDATE tickets SET claimed_by = NULL WHERE channel_id = ? AND status = 'open'").run(interaction.channelId);
+    if (interaction.message) {
+      await interaction.message.edit({ components: [ticketControls(false)] });
+    }
+    await editTicketButtonReply(interaction, "Ticket unclaimed", "This ticket is available for another staff member to claim.");
+    return true;
+  }
+
+  if (interaction.customId === "ticket:escalate") {
+    if (!(await isTicketStaffButton(interaction)) && ticket.opener_id !== interaction.user.id) {
+      await editTicketButtonReply(interaction, "Permission denied", "Only the ticket opener or ticket staff can escalate this ticket.");
+      return true;
+    }
+    if (ticket.escalated) {
+      await editTicketButtonReply(interaction, "Already escalated", "The support team has already been notified about this ticket.");
+      return true;
+    }
+    const roleIds = [...new Set([
+      ...(ticket.category ? [TICKET_ROLES[ticket.category]] : []),
+      ...(config.ticketStaffRoleId ? [config.ticketStaffRoleId] : []),
+    ])];
+    if (roleIds.length === 0) {
+      throw new Error("No support role is configured to receive ticket escalations.");
+    }
+    if (!interaction.channel || !("send" in interaction.channel)) {
+      throw new Error("The ticket channel cannot send an escalation notice.");
+    }
+    const escalation = database.prepare("UPDATE tickets SET escalated = 1 WHERE channel_id = ? AND status = 'open' AND escalated = 0")
+      .run(interaction.channelId);
+    if (Number(escalation.changes) === 0) {
+      await editTicketButtonReply(interaction, "Already escalated", "The support team has already been notified about this ticket.");
+      return true;
+    }
+    try {
+      await interaction.channel.send({
+        content: `🚨 ${roleIds.map((roleId) => `<@&${roleId}>`).join(" ")} This ticket was escalated by <@${interaction.user.id}>. A member of the support team is requested to review it.`,
+        allowedMentions: { parse: [], roles: roleIds, users: [interaction.user.id] },
+      });
+    } catch (error) {
+      database.prepare("UPDATE tickets SET escalated = 0 WHERE channel_id = ? AND status = 'open'").run(interaction.channelId);
+      throw error;
+    }
+    await audit(interaction.client, "ticket escalated", `Ticket <#${interaction.channelId}> escalated by <@${interaction.user.id}>.`, {
+      guildId: interaction.guild.id,
+      actorId: interaction.user.id,
+      subjectId: interaction.channelId,
+    });
+    await editTicketButtonReply(interaction, "Ticket escalated", "The support team has been notified.");
     return true;
   }
 

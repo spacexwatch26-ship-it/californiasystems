@@ -57,13 +57,18 @@ control or chat.
 
 ## Support tickets
 
-Administrators can use `/ticket-panel` to post the CSRP support-center embed and
-category dropdown. General Support, Report, Partnership, and Community Support
-each collect their required intake answers before creating a private ticket and
-notifying the assigned support role. Reporters may attach up to three evidence
-files or provide an optional link. Each ticket includes staff claim and close
-controls; claiming it posts the staff member's greeting. Staff can also manage
-tickets with `/claim`, `/add`, and `/close`.
+Administrators can use `/ticket-panel` to post the CSRP support entry point.
+Members click **Support** to open a private, button-based request form, choose
+General Support, Report, Partnership, or Community Support, describe their
+reason, and acknowledge the support terms. Evidence files (up to three), an
+evidence link, and additional information are optional. Submitting creates a
+private ticket, notifies its assigned support role, and posts the request with
+instructions and ticket details. Staff can claim or unclaim tickets, close
+them, or escalate them to the assigned support role. Claiming posts the staff
+member's greeting. Closing asks for a reason and offers **Keep Open** or
+**Close Ticket**; confirming posts a one-second closing embed before removing
+the channel. The `/close` command uses the same confirmation flow. Staff can
+also manage tickets with `/claim` and `/add`.
 
 ## Moderator applications
 

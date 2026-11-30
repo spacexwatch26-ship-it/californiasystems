@@ -55,9 +55,31 @@ database.exec(`
     channel_id TEXT PRIMARY KEY,
     opener_id TEXT NOT NULL,
     claimed_by TEXT,
+    category TEXT,
+    escalated INTEGER NOT NULL DEFAULT 0,
+    close_reason TEXT,
     status TEXT NOT NULL DEFAULT 'open',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     closed_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS ticket_intakes (
+    session_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    category TEXT,
+    reason TEXT NOT NULL DEFAULT '',
+    acknowledged INTEGER NOT NULL DEFAULT 0,
+    evidence TEXT NOT NULL DEFAULT '',
+    details TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS ticket_close_requests (
+    request_id TEXT PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    requester_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 
   CREATE TABLE IF NOT EXISTS staff_records (
@@ -184,6 +206,15 @@ database.exec(`
 `);
 
 const ticketColumns = database.prepare("PRAGMA table_info(tickets)").all() as Array<{ name: string }>;
+if (!ticketColumns.some((column) => column.name === "category")) {
+  database.exec("ALTER TABLE tickets ADD COLUMN category TEXT");
+}
+if (!ticketColumns.some((column) => column.name === "escalated")) {
+  database.exec("ALTER TABLE tickets ADD COLUMN escalated INTEGER NOT NULL DEFAULT 0");
+}
+if (!ticketColumns.some((column) => column.name === "close_reason")) {
+  database.exec("ALTER TABLE tickets ADD COLUMN close_reason TEXT");
+}
 if (!ticketColumns.some((column) => column.name === "ticket_number")) {
   database.exec("ALTER TABLE tickets ADD COLUMN ticket_number INTEGER");
   database.exec(`
@@ -199,6 +230,7 @@ database.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS tickets_ticket_number
     ON tickets(ticket_number)
     WHERE ticket_number IS NOT NULL;
+  UPDATE tickets SET status = 'open', close_reason = NULL WHERE status = 'closing';
 `);
 
 const staffRecordColumns = database.prepare("PRAGMA table_info(staff_records)").all() as Array<{ name: string }>;

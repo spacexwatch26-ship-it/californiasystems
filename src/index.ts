@@ -11,7 +11,6 @@ import {
   executeCommand,
   executeTicketButton,
   executeTicketModal,
-  executeTicketSelectMenu,
 } from "./commands.js";
 import { executeShiftButton } from "./shifts.js";
 import { executeGuidelinesButton } from "./guidelines.js";
@@ -341,9 +340,7 @@ client.on("interactionCreate", (interaction) => {
       guildId: interaction.guildId ?? undefined,
       actorId: interaction.user.id,
     });
-    void executeSessionAnnouncementSelect(interaction).then(async (handled) => {
-      if (!handled) await executeTicketSelectMenu(interaction);
-    }).catch((error: unknown) => {
+    void executeSessionAnnouncementSelect(interaction).catch((error: unknown) => {
       console.error("Dropdown interaction failed:", error);
       if (!interaction.replied && !interaction.deferred) {
         void interaction.reply({ ...v2Message("Selection not applied", "The requested session option could not be applied. Check the bot permissions and server logs."), flags: v2Flags(true) }).catch((replyError: unknown) => {

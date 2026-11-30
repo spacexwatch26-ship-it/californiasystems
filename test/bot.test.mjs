@@ -78,12 +78,10 @@ legacyDatabase.exec(`
 legacyDatabase.close();
 
 const {
-  createTicketIntakeModal,
   createTicketPanelMessage,
   executeCommand,
   executeTicketButton,
   executeTicketModal,
-  executeTicketSelectMenu,
   getCommandData,
   SESSION_COMMAND_ROLE_ID,
 } = await import("../dist/commands.js");
@@ -164,87 +162,73 @@ test("bot messages are Components V2 with mentions disabled", () => {
   assert.equal(panel.components?.[0]?.toJSON().components?.[1]?.type, 1);
 });
 
-test("ticket panel preserves the support copy and adds the category dropdown", () => {
+test("ticket panel opens the private button-based support form without a dropdown", async () => {
   const panel = createTicketPanelMessage();
   const container = panel.components[0].toJSON();
-  const panelText = container.components
-    .filter((component) => component.type === 10)
-    .map((component) => component.content)
-    .join("\n");
-  const menu = container.components.find((component) => component.type === 1).components[0];
-  const categories = menu.options.map((option) => option.value);
+  const supportButton = container.components.find((component) => component.type === 1).components[0];
 
   assert.ok(panel.flags.includes("IsComponentsV2"));
   assert.equal(panel.embeds, undefined);
-  assert.equal(menu.custom_id, "ticket:category");
-  assert.deepEqual(categories, ["general-support", "report-ticket", "partnership-ticket", "community-support"]);
-  assert.deepEqual(
-    menu.options.map((option) => option.emoji.id),
-    ["1554160947013222541", "1554160354408271912", "1554160299202846791", "1554160757757968405"],
-  );
-  assert.match(panelText, /CSRP — Assistance/);
-  assert.match(panelText, /Welcome to the \*\*California State Roleplay Support Center!\*\*/);
-  assert.match(panelText, /\*\*<:pin:1554160947013222541> \| General Support Ticket\*\*/);
-  assert.match(panelText, /> \*- Use this ticket for general questions/);
-  assert.match(panelText, /general questions, assistance, concerns, bug reports, or to report community rule violations/);
-  assert.match(panelText, /False or malicious reports may result in disciplinary action/);
-  assert.match(panelText, /50 or more members/);
-  assert.match(panelText, /Management Team & Ownership Team/);
-  assert.match(panelText, /Thank you for helping us keep \*\*California State Roleplay\*\* organized and professional/);
-  assert.doesNotMatch(panelText, /Morse Roleplay/);
-  assert.deepEqual(panel.allowedMentions.roles, [
-    "1524688682702082159",
-    "1445540175341158611",
-    "1475565354838392842",
-  ]);
-  assert.equal(container.components.filter((component) => component.type === 14).length, 7);
-});
+  assert.equal(supportButton.custom_id, "ticket:create");
+  assert.equal(supportButton.label, "Support");
+  assert.equal(container.components.some((component) => component.type === 3), false);
 
-test("ticket intake requires report answers and leaves evidence file/link optional", () => {
-  const report = createTicketIntakeModal("report-ticket").toJSON();
-  const rows = report.components;
-  const textInputs = rows
-    .filter((component) => component.type === 1)
-    .flatMap((row) => row.components);
-  const fileLabel = rows.find((component) => component.type === 18);
-  const upload = fileLabel.component;
-
-  assert.equal(report.custom_id, "ticket:submit:report-ticket");
-  assert.deepEqual(textInputs.map((input) => input.custom_id), ["reported_member", "report_reason", "evidence_link"]);
-  assert.equal(textInputs[0].required, true);
-  assert.equal(textInputs[1].required, true);
-  assert.equal(textInputs[2].required, false);
-  assert.equal(fileLabel.label, "Evidence file (optional)");
-  assert.equal(upload.custom_id, "evidence");
-  assert.equal(upload.required, false);
-  assert.equal(upload.min_values, 0);
-  assert.equal(upload.max_values, 3);
-
-  for (const category of ["general-support", "partnership-ticket", "community-support"]) {
-    const modal = createTicketIntakeModal(category).toJSON();
-    assert.ok(modal.components.every((row) => row.components.every((input) => input.required)));
-  }
-  assert.equal(createTicketIntakeModal("partnership-ticket").toJSON().components.length, 3);
-});
-
-test("ticket dropdown opens the selected form and creates a categorized, role-pinged ticket that staff can claim", async () => {
-  let selectedModal;
-  assert.equal(await executeTicketSelectMenu({
-    customId: "ticket:category",
-    values: ["report-ticket"],
-    showModal: async (modal) => { selectedModal = modal; },
+  let formReply;
+  const openerId = `ticket-opener-${randomUUID()}`;
+  assert.equal(await executeTicketButton({
+    customId: "ticket:create",
+    user: { id: openerId },
+    reply: async (message) => { formReply = message; },
   }), true);
-  assert.equal(selectedModal.toJSON().custom_id, "ticket:submit:report-ticket");
+  assert.ok((formReply.flags & MessageFlags.IsComponentsV2) !== 0);
+  assert.ok((formReply.flags & MessageFlags.Ephemeral) !== 0);
+  const form = formReply.components[0].toJSON();
+  const sections = form.components.filter((component) => component.type === 9);
+  const fieldButtons = sections.map((section) => section.accessory);
+  assert.equal(sections.length, 6);
+  assert.deepEqual(fieldButtons.map((button) => button.label), [
+    "Select Category",
+    "Add Reason",
+    "Acknowledge",
+    "Add Evidence",
+    "Add Details",
+    "Open Ticket",
+  ]);
+  assert.equal(fieldButtons.at(-1).disabled, true);
+  assert.match(form.components[0].content, /Support Request/);
+  assert.match(sections[0].components[0].content, /Support Category/);
+  assert.match(sections[1].components[0].content, /Creation Reason/);
+  assert.match(sections[2].components[0].content, /Acknowledgment/);
+
+  const sessionId = fieldButtons[0].custom_id.split(":")[2];
+  const categorySelection = await (async () => {
+    let update;
+    await executeTicketButton({
+      customId: `ticket:intake-category:${sessionId}`,
+      user: { id: openerId },
+      update: async (message) => { update = message; },
+    });
+    return update;
+  })();
+  const categoryButtons = categorySelection.components[0].toJSON().components[1].components;
+  assert.deepEqual(categoryButtons.map((button) => button.label), [
+    "General Support",
+    "Report Ticket",
+    "Partnership Ticket",
+    "Community Support",
+  ]);
+  assert.ok(categoryButtons.every((button) => button.custom_id.startsWith("ticket:intake-category:")));
 
   const channelId = `test-ticket-${randomUUID()}`;
-  const openerId = `ticket-opener-${randomUUID()}`;
   const staffId = `ticket-staff-${randomUUID()}`;
   const reportRoleId = "1445540175341158611";
   const sentMessages = [];
   let channelOptions;
+  const formEdits = [];
   const ticketChannel = {
     id: channelId,
     send: async (message) => { sentMessages.push(message); },
+    delete: async () => {},
   };
   const logChannel = {
     guildId: "test-guild",
@@ -268,43 +252,96 @@ test("ticket dropdown opens the selected form and creates a categorized, role-pi
     id: "test-guild",
     roles: { everyone: { id: "test-everyone" } },
     channels: {
+      fetch: async (id) => id === "1522888236064706620" ? { type: 4 } : null,
       create: async (options) => {
         channelOptions = options;
         return ticketChannel;
       },
     },
     members: { fetch: async () => staffMember },
+    members: {
+      me: { permissions: { has: () => true } },
+      fetch: async () => staffMember,
+    },
+    roles: { everyone: { id: "test-everyone" } },
   };
-  const answerById = {
-    reported_member: "Staff member (123456789)",
-    report_reason: "I am reporting the behavior described here.",
-    evidence_link: "https://example.com/evidence",
-  };
-  const attachments = new Map([
-    ["report-file", { name: "evidence.png", url: "https://cdn.discordapp.com/attachments/evidence.png" }],
-  ]);
-  const modalInteraction = {
-    customId: "ticket:submit:report-ticket",
+  const categoryButton = categoryButtons.find((button) => button.label === "Report Ticket");
+  let currentForm;
+  assert.equal(await executeTicketButton({
+    customId: categoryButton.custom_id,
+    user: { id: openerId },
+    update: async (message) => { currentForm = message; },
+  }), true);
+  assert.match(currentForm.components[0].toJSON().components.find((component) => component.type === 9).components[0].content, /Report Ticket/);
+
+  let reasonModal;
+  assert.equal(await executeTicketButton({
+    customId: `ticket:intake:reason:${sessionId}`,
+    user: { id: openerId },
+    showModal: async (modal) => { reasonModal = modal; },
+  }), true);
+  assert.equal(reasonModal.toJSON().custom_id, `ticket:intake-submit:reason:${sessionId}`);
+  assert.equal(await executeTicketModal({
+    customId: reasonModal.toJSON().custom_id,
+    user: { id: openerId },
+    message: { edit: async (message) => { formEdits.push(message); } },
+    fields: { getTextInputValue: () => "I am reporting the behavior described here." },
+    deferUpdate: async () => {},
+  }), true);
+  assert.match(formEdits.at(-1).components[0].toJSON().components[3].components[0].content, /I am reporting the behavior/);
+
+  const attachment = { name: "evidence.png", url: "https://cdn.discordapp.com/attachments/evidence.png" };
+  let evidenceModal;
+  await executeTicketButton({
+    customId: `ticket:intake:evidence:${sessionId}`,
+    user: { id: openerId },
+    showModal: async (modal) => { evidenceModal = modal; },
+  });
+  const evidenceModalJson = evidenceModal.toJSON();
+  assert.equal(evidenceModalJson.components[0].component.max_values, 3);
+  await executeTicketModal({
+    customId: evidenceModalJson.custom_id,
+    user: { id: openerId },
+    message: { edit: async (message) => { formEdits.push(message); } },
+    fields: {
+      getTextInputValue: () => "https://example.com/evidence",
+      getUploadedFiles: () => new Map([["report-file", attachment]]),
+    },
+    deferUpdate: async () => {},
+  });
+  await executeTicketButton({
+    customId: `ticket:intake-ack:${sessionId}`,
+    user: { id: openerId },
+    update: async (message) => { currentForm = message; },
+  });
+  const readyForm = currentForm.components[0].toJSON();
+  const openButton = readyForm.components.filter((component) => component.type === 9).at(-1).accessory;
+  assert.equal(openButton.disabled, false);
+
+  const openReply = [];
+  assert.equal(await executeTicketButton({
+    customId: openButton.custom_id,
+    channelId: "ticket-panel-channel",
     guild,
     user: { id: openerId, username: "ticket-opener" },
     client,
-    fields: {
-      getTextInputValue: (id) => answerById[id],
-      getUploadedFiles: () => attachments,
-    },
-    deferReply: async () => {},
-    editReply: async () => {},
-  };
-
-  assert.equal(await executeTicketModal(modalInteraction), true);
+    deferUpdate: async () => {},
+    editReply: async (message) => { openReply.push(message); },
+  }), true);
   assert.equal(channelOptions.parent, "1522888236064706620");
   assert.match(channelOptions.name, /^ticket-\d{4}$/);
   assert.equal(channelOptions.permissionOverwrites.some((overwrite) => overwrite.id === reportRoleId), true);
   assert.equal(sentMessages[0].content, `<@&${reportRoleId}>`);
-  assert.ok(sentMessages[0].embeds[0].data.description.includes(`<@&${reportRoleId}>`));
-  assert.match(sentMessages[0].embeds[0].data.fields.map((field) => field.value).join("\n"), /Staff member \(123456789\)/);
+  assert.match(sentMessages[0].embeds[0].data.description, /ticket is now open and awaiting review/);
+  assert.match(sentMessages[0].embeds[0].data.fields.map((field) => field.value).join("\n"), /I am reporting the behavior/);
+  assert.match(sentMessages[0].embeds[0].data.fields.map((field) => field.value).join("\n"), /evidence.png/);
+  assert.match(sentMessages[0].embeds[0].data.fields.map((field) => field.value).join("\n"), /example.com\/evidence/);
   assert.equal(sentMessages[0].components[0].toJSON().components[0].custom_id, "ticket:claim");
+  assert.equal(sentMessages[0].components[0].toJSON().components[2].custom_id, "ticket:escalate");
+  assert.equal(openReply.length, 1);
+  assert.equal(database.prepare("SELECT 1 FROM ticket_intakes WHERE session_id = ?").get(sessionId), undefined);
 
+  let controlsUpdated;
   const claimInteraction = {
     customId: "ticket:claim",
     channelId,
@@ -312,16 +349,47 @@ test("ticket dropdown opens the selected form and creates a categorized, role-pi
     guild,
     user: { id: staffId },
     client,
+    message: { edit: async (message) => { controlsUpdated = message; } },
     memberPermissions: { has: () => false },
     deferReply: async () => {},
     editReply: async () => {},
   };
   assert.equal(await executeTicketButton(claimInteraction), true);
   assert.equal(sentMessages[1], "*Greeting, I am **Example Staff** and I will be assisting you today.*");
+  assert.equal(controlsUpdated.components[0].toJSON().components[0].custom_id, "ticket:unclaim");
+  let unclaimControls;
+  assert.equal(await executeTicketButton({
+    customId: "ticket:unclaim",
+    channelId,
+    channel: ticketChannel,
+    guild,
+    user: { id: staffId },
+    client,
+    message: { edit: async (message) => { unclaimControls = message; } },
+    memberPermissions: { has: () => false },
+    deferReply: async () => {},
+    editReply: async () => {},
+  }), true);
+  assert.equal(unclaimControls.components[0].toJSON().components[0].custom_id, "ticket:claim");
+  assert.equal(database.prepare("SELECT claimed_by FROM tickets WHERE channel_id = ?").get(channelId).claimed_by, null);
+
+  assert.equal(await executeTicketButton({
+    customId: "ticket:escalate",
+    channelId,
+    channel: ticketChannel,
+    guild,
+    user: { id: openerId },
+    client,
+    memberPermissions: { has: () => false },
+    deferReply: async () => {},
+    editReply: async () => {},
+  }), true);
+  assert.match(sentMessages[2].content, new RegExp(`<@&${reportRoleId}>`));
+  assert.equal(database.prepare("SELECT escalated FROM tickets WHERE channel_id = ?").get(channelId).escalated, 1);
   database.prepare("DELETE FROM tickets WHERE channel_id = ?").run(channelId);
 });
 
-test("ticket close asks for confirmation and deletes only after confirmation", async () => {
+test("ticket close collects a reason, lets members keep it open, and posts a closing embed before deletion", async () => {
   const channelId = `test-close-${randomUUID()}`;
   const openerId = `close-opener-${randomUUID()}`;
   database.prepare(
@@ -329,7 +397,9 @@ test("ticket close asks for confirmation and deletes only after confirmation", a
   ).run(channelId, openerId, 9001);
 
   let deleted = false;
+  const channelMessages = [];
   const ticketChannel = {
+    send: async (message) => { channelMessages.push(message); },
     delete: async () => { deleted = true; },
   };
   const logChannel = {
@@ -343,7 +413,7 @@ test("ticket close asks for confirmation and deletes only after confirmation", a
     id: "test-guild",
     members: { fetch: async () => ({ roles: { cache: { some: () => false } } }) },
   };
-  let confirmation;
+  let reasonModal;
   const closeInteraction = {
     customId: "ticket:close",
     channelId,
@@ -352,21 +422,68 @@ test("ticket close asks for confirmation and deletes only after confirmation", a
     user: { id: openerId, tag: "opener#0001" },
     client,
     memberPermissions: { has: () => false },
-    reply: async (message) => { confirmation = message; },
+    showModal: async (modal) => { reasonModal = modal; },
   };
   assert.equal(await executeTicketButton(closeInteraction), true);
   assert.equal(deleted, false);
-  const confirmationJson = confirmation.components[0].toJSON();
-  const confirmationButtons = confirmationJson.components
-    .filter((component) => component.type === 1)
-    .flatMap((component) => component.components);
-  assert.deepEqual(
-    confirmationButtons.map((button) => button.custom_id),
-    ["ticket:close-confirm", "ticket:close-cancel"],
+  assert.equal(reasonModal.toJSON().custom_id, "ticket:close-reason");
+
+  let confirmation;
+  assert.equal(await executeTicketModal({
+    customId: "ticket:close-reason",
+    channelId,
+    guild,
+    user: { id: openerId },
+    client,
+    memberPermissions: { has: () => false },
+    fields: { getTextInputValue: () => "The issue needs more investigation." },
+    reply: async (message) => { confirmation = message; },
+  }), true);
+  assert.equal(confirmation.embeds[0].data.title, "🎧 · Ticket Closing");
+  assert.match(confirmation.embeds[0].data.description, /The issue needs more investigation/);
+  const confirmationButtons = confirmation.components[0].toJSON().components;
+  assert.match(confirmationButtons[0].custom_id, /^ticket:close-keep:[0-9a-f-]{36}$/);
+  assert.match(confirmationButtons[1].custom_id, /^ticket:close-confirm:[0-9a-f-]{36}$/);
+  assert.equal(
+    confirmationButtons[1].custom_id,
+    confirmationButtons[0].custom_id.replace("ticket:close-keep:", "ticket:close-confirm:"),
   );
 
+  let keepOpenReply;
+  assert.equal(await executeTicketButton({
+    customId: confirmationButtons[0].custom_id,
+    channelId,
+    user: { id: openerId },
+    reply: async (message) => { keepOpenReply = message; },
+  }), true);
+  assert.equal(deleted, false);
+  assert.equal(database.prepare("SELECT status FROM tickets WHERE channel_id = ?").get(channelId).status, "open");
+  assert.match(keepOpenReply.components[0].toJSON().components[0].content, /not been closed/);
+
+  let finalConfirmation;
+  await executeTicketButton({
+    customId: "ticket:close",
+    channelId,
+    channel: ticketChannel,
+    guild,
+    user: { id: openerId, tag: "opener#0001" },
+    client,
+    memberPermissions: { has: () => false },
+    showModal: async (modal) => { reasonModal = modal; },
+  });
+  await executeTicketModal({
+    customId: "ticket:close-reason",
+    channelId,
+    guild,
+    user: { id: openerId },
+    client,
+    memberPermissions: { has: () => false },
+    fields: { getTextInputValue: () => "Resolved by the support team." },
+    reply: async (message) => { finalConfirmation = message; },
+  });
+  const closeButton = finalConfirmation.components[0].toJSON().components[1];
   const confirmInteraction = {
-    customId: "ticket:close-confirm",
+    customId: closeButton.custom_id,
     channelId,
     channel: ticketChannel,
     guild,
@@ -378,8 +495,12 @@ test("ticket close asks for confirmation and deletes only after confirmation", a
   };
   assert.equal(await executeTicketButton(confirmInteraction), true);
   assert.equal(deleted, true);
-  const ticket = database.prepare("SELECT status FROM tickets WHERE channel_id = ?").get(channelId);
+  assert.equal(channelMessages[0].embeds[0].data.title, "🎧 · Ticket Closing");
+  assert.match(channelMessages[0].embeds[0].data.description, /closed in 1 second/);
+  assert.match(channelMessages[0].embeds[0].data.description, /Resolved by the support team/);
+  const ticket = database.prepare("SELECT status, close_reason FROM tickets WHERE channel_id = ?").get(channelId);
   assert.equal(ticket.status, "closed");
+  assert.equal(ticket.close_reason, "Resolved by the support team.");
   database.prepare("DELETE FROM tickets WHERE channel_id = ?").run(channelId);
 });
 
