@@ -1707,9 +1707,6 @@ export async function executeTicketModal(interaction: ModalSubmitInteraction): P
     await interaction.reply({ ...v2Message("Form unavailable", "This support form has expired or belongs to another member."), flags: v2Flags(true) });
     return true;
   }
-  if (!interaction.message) {
-    throw new Error("The support form message could not be resolved after modal submission.");
-  }
   if (field === "reason") {
     database.prepare("UPDATE ticket_intakes SET reason = ? WHERE session_id = ?")
       .run(interaction.fields.getTextInputValue("value").trim(), sessionId);
@@ -1735,7 +1732,7 @@ export async function executeTicketModal(interaction: ModalSubmitInteraction): P
   const updatedIntake = getTicketIntake(sessionId);
   if (!updatedIntake) throw new Error("The support form expired while updating its response.");
   const message = ticketIntakeMessage(updatedIntake, sessionId);
-  await interaction.message.edit({
+  await interaction.editReply({
     components: message.components,
     allowedMentions: message.allowedMentions,
   });

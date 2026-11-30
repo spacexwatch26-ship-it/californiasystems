@@ -299,9 +299,9 @@ test("ticket panel opens the private button-based support form without a dropdow
   assert.equal(await executeTicketModal({
     customId: reasonModal.toJSON().custom_id,
     user: { id: openerId },
-    message: { edit: async (message) => { formEdits.push(message); } },
     fields: { getTextInputValue: () => "I am reporting the behavior described here." },
     deferUpdate: async () => {},
+    editReply: async (message) => { formEdits.push(message); },
   }), true);
   assert.match(formEdits.at(-1).components[0].toJSON().components[3].components[0].content, /I am reporting the behavior/);
 
@@ -317,12 +317,12 @@ test("ticket panel opens the private button-based support form without a dropdow
   await executeTicketModal({
     customId: evidenceModalJson.custom_id,
     user: { id: openerId },
-    message: { edit: async (message) => { formEdits.push(message); } },
     fields: {
       getTextInputValue: () => "https://example.com/evidence",
       getUploadedFiles: () => new Map([["report-file", attachment]]),
     },
     deferUpdate: async () => {},
+    editReply: async (message) => { formEdits.push(message); },
   });
   await executeTicketButton({
     customId: `ticket:intake-ack:${sessionId}`,
