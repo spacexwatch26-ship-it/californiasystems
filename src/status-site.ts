@@ -82,8 +82,10 @@ function requestPath(request: IncomingMessage): string {
 
 function isJsonRequest(request: IncomingMessage): boolean {
   const contentType = request.headers["content-type"];
-  return typeof contentType === "string"
-    && contentType.split(";")[0]?.trim().toLowerCase() === "application/json";
+  const firstContentType = Array.isArray(contentType) ? contentType[0] : contentType;
+  const mediaType = firstContentType?.split(";")[0];
+  return typeof mediaType === "string"
+    && mediaType.trim().toLowerCase() === "application/json";
 }
 
 async function readJson(request: IncomingMessage): Promise<unknown> {
@@ -174,10 +176,10 @@ function isAuthenticated(request: IncomingMessage): boolean {
 function secureCookie(request: IncomingMessage): boolean {
   const forwardedProto = request.headers["x-forwarded-proto"];
   const firstProto = Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto;
-  return firstProto
-    ?.split(",")[0]
-    ?.trim()
-    .toLowerCase() === "https";
+  if (typeof firstProto !== "string") return false;
+  const protocol = firstProto.split(",")[0];
+  return typeof protocol === "string"
+    && protocol.trim().toLowerCase() === "https";
 }
 
 function cookieHeader(request: IncomingMessage, token: string, maxAge: number): string {
